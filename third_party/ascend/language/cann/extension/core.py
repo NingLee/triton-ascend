@@ -876,10 +876,10 @@ def conv2d(input: tl.tensor, weight: tl.tensor, bias: tl.tensor = None, stride=N
     dilation_h, dilation_w = (dilation, dilation) if isinstance(dilation, int) else dilation
 
     is_batched = len(input.shape) == 4
-    H_in = input.shape[-2]
-    W_in = input.shape[-1]
-    kH = weight.shape[2]
-    kW = weight.shape[3]
+    H_in = _unwrap_if_constexpr(input.shape[-2])
+    W_in = _unwrap_if_constexpr(input.shape[-1])
+    kH = _unwrap_if_constexpr(weight.shape[2])
+    kW = _unwrap_if_constexpr(weight.shape[3])
 
     def _check_and_normalize_padding(param):
         """Keep ints as ints and tuples as tuples; lists are accepted and

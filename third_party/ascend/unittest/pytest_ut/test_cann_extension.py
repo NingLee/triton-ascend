@@ -146,6 +146,54 @@ def test_conv1d_same_rejects_strided_convolution(monkeypatch):
     semantic_conv1d.assert_not_called()
 
 
+@pytest.mark.parametrize("batched", [False, True])
+@pytest.mark.parametrize("kernel_size, dilation, padding, expected_padding, output_hw", [
+    ((1, 1), 1, "same", (0, 0, 0, 0), (8, 8)),
+    ((3, 3), 1, "same", (1, 1, 1, 1), (8, 8)),
+    ((4, 4), 1, "same", (1, 2, 1, 2), (8, 8)),
+    ((3, 4), 1, "same", (1, 1, 1, 2), (8, 8)),
+    ((3, 3), 2, "same", (2, 2, 2, 2), (8, 8)),
+    ((3, 3), 1, "valid", 0, (6, 6)),
+    ((3, 3), 1, 1, 1, (8, 8)),
+    ((3, 3), 1, (1, 2), (1, 2), (8, 10)),
+    ((3, 3), 1, (1, 2, 0, 1), (1, 2, 0, 1), (9, 7)),
+])
+def test_conv2d_padding_frontend(monkeypatch, batched, kernel_size, dilation, padding, expected_padding, output_hw):
+    # Exercise the real frontend with constexpr tensor shapes, stopping before
+    # IR construction so padding normalization is checked independently.
+    # Regression test: padding="same" used to compute the pad totals from the
+    # constexpr shape values, producing constexpr floats that crashed
+    # _compute_output with "__index__ returned non-int (type float)".
+    input_shape = [3, 2, 8, 8] if batched else [2, 8, 8]
+    input_tensor = tl.tensor(None, tl.block_type(tl.float16, input_shape))
+    weight = tl.tensor(None, tl.block_type(tl.float16, [4, 2, kernel_size[0], kernel_size[1]]))
+    semantic_conv2d = Mock()
+    monkeypatch.setattr(al.semantic, "conv2d", semantic_conv2d)
+    semantic = object()
+
+    al.conv2d(input_tensor, weight, padding=padding, dilation=dilation, _semantic=semantic)
+
+    output_shape = [3, 4, output_hw[0], output_hw[1]] if batched else [4, output_hw[0], output_hw[1]]
+    semantic_conv2d.assert_called_once_with(input_tensor, weight, None, 1, expected_padding, dilation, 1, output_shape,
+                                            semantic)
+    actual_padding = semantic_conv2d.call_args.args[4]
+    padding_values = actual_padding if isinstance(actual_padding, tuple) else (actual_padding, )
+    assert all(type(value) is int for value in padding_values)
+    assert all(type(value) is int for value in semantic_conv2d.call_args.args[7][-2:])
+
+
+def test_conv2d_same_rejects_strided_convolution(monkeypatch):
+    input_tensor = tl.tensor(None, tl.block_type(tl.float16, [2, 8, 8]))
+    weight = tl.tensor(None, tl.block_type(tl.float16, [4, 2, 3, 3]))
+    semantic_conv2d = Mock()
+    monkeypatch.setattr(al.semantic, "conv2d", semantic_conv2d)
+
+    with pytest.raises(ValueError, match="padding='same' is only supported when stride=1"):
+        al.conv2d(input_tensor, weight, padding="same", stride=(2, 1), _semantic=object())
+
+    semantic_conv2d.assert_not_called()
+
+
 CONV1D_PADDING_SIZE_ERROR = "conv1d() got an unexpected keyword argument 'padding_size'; use 'padding' instead."
 
 
